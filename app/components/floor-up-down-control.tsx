@@ -43,6 +43,11 @@ export function FloorUpDownControl({
     };
 
     const loadFloors = async () => {
+      // A replacement source may reuse the same ID during an async load.
+      const source = map.getSource(indoorMapLayer.id);
+      if (!source || signal.aborted) return;
+      const isCurrent = () =>
+        !signal.aborted && map.getSource(indoorMapLayer.id) === source;
       let available: number[];
       try {
         available = await indoorMapLayer.getAvailableFloors();
@@ -50,7 +55,7 @@ export function FloorUpDownControl({
         if (!signal.aborted) console.error("Failed to load indoor floors");
         return;
       }
-      if (signal.aborted || !map.getSource(indoorMapLayer.id)) return;
+      if (!isCurrent()) return;
 
       const floors = available
         .filter((floor) => floor >= 0)
@@ -60,7 +65,13 @@ export function FloorUpDownControl({
 
       const enable = (button: HTMLButtonElement, floor: number) => {
         button.disabled = false;
-        button.addEventListener("click", () => selectFloor(floor), { signal });
+        button.addEventListener(
+          "click",
+          () => {
+            if (isCurrent()) selectFloor(floor);
+          },
+          { signal },
+        );
       };
       if (index < floors.length - 1) enable(up, floors[index + 1]);
       if (index > 0) enable(down, floors[index - 1]);
