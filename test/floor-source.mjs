@@ -40,12 +40,25 @@ async function mount(phase, start = 1) {
     getAvailableFloors: () => pending,
     setFloorLevel: (v) => calls.push(["layer", v]),
   };
+  let floor = start, owner = map;
+  const useMapStore = (pick) => pick(useMapStore.getState());
+  useMapStore.getState = () => ({ mapInstance: owner });
+  const useFloorStore = () => useFloorStore.getState();
+  useFloorStore.getState = () => ({
+    currentFloor: floor,
+    setCurrentFloor(v) {
+      calls.push(["store", v]);
+      floor = v;
+      if (phase === "replace-source") active = {};
+      if (phase === "remove-source") active = null;
+      if (phase === "replace-map") owner = {};
+      if (phase === "change-floor") floor = 7;
+      if (phase === "dispose") cleanup();
+    },
+  });
   const context = {
     document: { createElement: element }, console, indoorMapLayer, AbortController,
-    useMapStore: (pick) => pick({ mapInstance: map }),
-    useFloorStore: () => ({
-      currentFloor: start, setCurrentFloor: (v) => calls.push(["store", v]),
-    }),
+    useMapStore, useFloorStore,
     useEffect: (fn) => { cleanup = fn(); },
   };
   runInNewContext(body + "\nFloorUpDownControl({ indoorMapLayer });", context);
@@ -56,6 +69,8 @@ async function mount(phase, start = 1) {
   await new Promise((done) => setImmediate(done));
   if (phase === "after") active = {};
   if (phase === "missing") active = null;
+  if (phase === "before-floor") floor = 7;
+  if (phase === "before-map") owner = {};
   return { buttons, calls, cleanup };
 }
 
@@ -85,3 +100,15 @@ test("the ground floor has no enabled descent", async () => {
   assert.deepEqual(calls, []);
   cleanup();
 });
+
+for (const phase of ["before-floor", "before-map", "replace-source", "remove-source",
+                     "replace-map", "change-floor", "dispose"]) {
+  for (const [index, target] of [[0, 2], [1, 0]]) {
+    test(phase + " cancels stale selection of " + target, async () => {
+      const { buttons, calls, cleanup } = await mount(phase);
+      buttons[index].click();
+      cleanup();
+      assert.deepEqual(calls, phase.startsWith("before-") ? [] : [["store", target]]);
+    });
+  }
+}
