@@ -1,4 +1,4 @@
-import { NavigationControl } from "maplibre-gl";
+import type { IControl } from "maplibre-gl";
 import { useEffect } from "react";
 import IndoorMapLayer from "~/layers/indoor-map-layer";
 import useFloorStore from "~/stores/floor-store";
@@ -8,48 +8,80 @@ interface FloorUpDownControlProps {
   indoorMapLayer: IndoorMapLayer;
 }
 
+function floorButton(direction: "up" | "down", arrow: string) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className =
+    "maplibregl-ctrl-icon maplibregl-ctrl-floor-" +
+    direction +
+    " dark:text-black";
+  button.setAttribute("aria-label", "Floor " + direction);
+  button.textContent = arrow;
+  button.disabled = true;
+  return button;
+}
+
 export function FloorUpDownControl({
   indoorMapLayer,
 }: FloorUpDownControlProps) {
   const map = useMapStore((state) => state.mapInstance);
   const { currentFloor, setCurrentFloor } = useFloorStore();
   useEffect(() => {
-    const floorControl = new NavigationControl({
-      showCompass: false,
-      showZoom: false,
-      visualizePitch: false,
-    });
+    if (!map?.style) return;
 
-    map?.addControl(floorControl, "bottom-right");
+    const container = document.createElement("div");
+    container.className = "maplibregl-ctrl maplibregl-ctrl-group";
+    const controller = new AbortController();
+    const { signal } = controller;
+    const up = floorButton("up", "↑");
+    const down = floorButton("down", "↓");
+    container.append(up, down);
 
-    const upButton = document.createElement("button");
-    upButton.className =
-      "maplibregl-ctrl-icon maplibregl-ctrl-floor-up dark:text-black";
-    upButton.innerHTML = "&#8593;"; // Up arrow
-    upButton.addEventListener("click", () => {
-      const nextFloor = currentFloor + 1;
-      if (nextFloor <= 2) {
-        setCurrentFloor(nextFloor);
-        indoorMapLayer.setFloorLevel(nextFloor);
+    const selectFloor = (floor: number) => {
+      setCurrentFloor(floor);
+      indoorMapLayer.setFloorLevel(floor);
+    };
+
+    const loadFloors = async () => {
+      let available: number[];
+      try {
+        available = await indoorMapLayer.getAvailableFloors();
+      } catch {
+        if (!signal.aborted) console.error("Failed to load indoor floors");
+        return;
       }
-    });
+      if (signal.aborted || !map.getSource(indoorMapLayer.id)) return;
 
-    const downButton = document.createElement("button");
-    downButton.className =
-      "maplibregl-ctrl-icon maplibregl-ctrl-floor-down dark:text-black";
-    downButton.innerHTML = "&#8595;"; // Down arrow
-    downButton.addEventListener("click", () => {
-      const nextFloor = currentFloor - 1;
-      if (nextFloor >= 0) {
-        setCurrentFloor(nextFloor);
-      }
-    });
+      const floors = available
+        .filter((floor) => floor >= 0)
+        .sort((a, b) => a - b);
+      const index = floors.indexOf(currentFloor);
+      if (index === -1) return;
 
-    floorControl._container.append(upButton);
-    floorControl._container.append(downButton);
+      const enable = (button: HTMLButtonElement, floor: number) => {
+        button.disabled = false;
+        button.addEventListener("click", () => selectFloor(floor), { signal });
+      };
+      if (index < floors.length - 1) enable(up, floors[index + 1]);
+      if (index > 0) enable(down, floors[index - 1]);
+    };
 
+    const control: IControl = {
+      onAdd: () => container,
+      onRemove: () => {
+        controller.abort();
+        map.off("load", loadFloors);
+        container.remove();
+      },
+    };
+    map.addControl(control, "bottom-right");
+    if (map.getSource(indoorMapLayer.id)) {
+      void loadFloors();
+    } else {
+      map.once("load", loadFloors);
+    }
     return () => {
-      map?.removeControl(floorControl);
+      if (map.hasControl(control)) map.removeControl(control);
     };
   }, [map, currentFloor, setCurrentFloor, indoorMapLayer]);
 
