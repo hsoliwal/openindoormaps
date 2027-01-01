@@ -37,17 +37,22 @@ export function FloorUpDownControl({
     const down = floorButton("down", "↓");
     container.append(up, down);
 
-    const selectFloor = (floor: number) => {
-      setCurrentFloor(floor);
-      indoorMapLayer.setFloorLevel(floor);
-    };
-
     const loadFloors = async () => {
       // A replacement source may reuse the same ID during an async load.
       const source = map.getSource(indoorMapLayer.id);
       if (!source || signal.aborted) return;
-      const isCurrent = () =>
-        !signal.aborted && map.getSource(indoorMapLayer.id) === source;
+      const isCurrent = (floor: number) =>
+        !signal.aborted &&
+        useMapStore.getState().mapInstance === map &&
+        map.getSource(indoorMapLayer.id) === source &&
+        useFloorStore.getState().currentFloor === floor;
+
+      const selectFloor = (floor: number) => {
+        if (!isCurrent(currentFloor)) return;
+        setCurrentFloor(floor);
+        // Subscribers run synchronously and may replace the source or selection.
+        if (isCurrent(floor)) indoorMapLayer.setFloorLevel(floor);
+      };
       let available: number[];
       try {
         available = await indoorMapLayer.getAvailableFloors();
@@ -55,7 +60,7 @@ export function FloorUpDownControl({
         if (!signal.aborted) console.error("Failed to load indoor floors");
         return;
       }
-      if (!isCurrent()) return;
+      if (!isCurrent(currentFloor)) return;
 
       const floors = available
         .filter((floor) => floor >= 0)
@@ -65,13 +70,7 @@ export function FloorUpDownControl({
 
       const enable = (button: HTMLButtonElement, floor: number) => {
         button.disabled = false;
-        button.addEventListener(
-          "click",
-          () => {
-            if (isCurrent()) selectFloor(floor);
-          },
-          { signal },
-        );
+        button.addEventListener("click", () => selectFloor(floor), { signal });
       };
       if (index < floors.length - 1) enable(up, floors[index + 1]);
       if (index > 0) enable(down, floors[index - 1]);
